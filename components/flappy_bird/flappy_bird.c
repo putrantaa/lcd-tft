@@ -92,22 +92,59 @@ static void draw_ground(void)
     lcd_tft_draw_string(hx, gy + 14, hint, 2, LCD_TFT_COLOR_WHITE, COL_GROUND);
 }
 
-static void draw_bird(int x, int y)
+static void fill_sprite_rect(uint16_t *buf, int bw, int bh, int rx, int ry, int rw, int rh, uint16_t col)
 {
-    // Body
-    lcd_tft_fill_rect(x, y, BIRD_W - 3, BIRD_H, COL_BIRD);
-    // Wing accent
-    lcd_tft_fill_rect(x + 2, y + 6, 7, 4, COL_BEAK);
-    // Eye
-    lcd_tft_fill_rect(x + 9, y + 2, 5, 5, LCD_TFT_COLOR_WHITE);
-    lcd_tft_fill_rect(x + 12, y + 3, 2, 3, LCD_TFT_COLOR_BLACK);
-    // Beak
-    lcd_tft_fill_rect(x + BIRD_W - 3, y + 6, 4, 4, COL_BEAK);
+    for (int y = ry; y < ry + rh && y < bh; y++) {
+        if (y < 0) continue;
+        for (int x = rx; x < rx + rw && x < bw; x++) {
+            if (x < 0) continue;
+            buf[y * bw + x] = col;
+        }
+    }
 }
 
-static void erase_bird(int x, int y)
+/*
+ * Atomically draw the bird at cur_y while overwriting its previous position prev_y
+ * with sky blue in ONE single SPI transfer -> zero blinking.
+ */
+static void draw_bird_atomic(int x, int prev_y, int cur_y)
 {
-    lcd_tft_fill_rect(x, y, BIRD_W + 1, BIRD_H, COL_SKY);
+    const int bw = BIRD_W + 1; // 19 px (includes beak overhang)
+    int y_top = prev_y < cur_y ? prev_y : cur_y;
+    int y_bot = (prev_y > cur_y ? prev_y : cur_y) + BIRD_H;
+    int bh = y_bot - y_top;
+
+    // Max vertical delta per frame is <= MAX_FALL_VEL (~10 px), so bh <= 32 px
+    static uint16_t s_sprite[(BIRD_W + 1) * (BIRD_H + 24)];
+    if (bh > BIRD_H + 24) {
+        // Fallback for large jumps (e.g. reset)
+        lcd_tft_fill_rect(x, prev_y, bw, BIRD_H, COL_SKY);
+        y_top = cur_y;
+        bh = BIRD_H;
+    }
+
+    const int total = bw * bh;
+    for (int i = 0; i < total; i++) {
+        s_sprite[i] = COL_SKY;
+    }
+
+    const int by = cur_y - y_top;
+    // Body
+    fill_sprite_rect(s_sprite, bw, bh, 0, by, BIRD_W - 3, BIRD_H, COL_BIRD);
+    // Wing accent
+    fill_sprite_rect(s_sprite, bw, bh, 2, by + 6, 7, 4, COL_BEAK);
+    // Eye
+    fill_sprite_rect(s_sprite, bw, bh, 9, by + 2, 5, 5, LCD_TFT_COLOR_WHITE);
+    fill_sprite_rect(s_sprite, bw, bh, 12, by + 3, 2, 3, LCD_TFT_COLOR_BLACK);
+    // Beak
+    fill_sprite_rect(s_sprite, bw, bh, BIRD_W - 3, by + 6, 4, 4, COL_BEAK);
+
+    lcd_tft_draw_rgb565_rect(x, y_top, bw, bh, s_sprite);
+}
+
+static void draw_bird(int x, int y)
+{
+    draw_bird_atomic(x, y, y);
 }
 
 static void draw_pipe_full(const pipe_t *p)
@@ -151,16 +188,10 @@ static void scroll_pipe(pipe_t *p)
         if (bot_h > 0) lcd_tft_fill_rect(erase_x, bot_y, PIPE_SPEED, bot_h, COL_SKY);
     }
 
-    // Draw newly exposed leading strip on the left edge
+    // Draw newly exposed leading strip on the left edge (single transfer per pipe half)
     if (p->x < lcd_tft_width() && p->x + PIPE_SPEED > 0) {
-        if (top_h > 0) {
-            lcd_tft_fill_rect(p->x, pt, PIPE_SPEED, top_h, COL_PIPE);
-            if (top_h > 10) lcd_tft_fill_rect(p->x, p->gap_y - 8, PIPE_SPEED, 8, COL_PIPE_DARK);
-        }
-        if (bot_h > 0) {
-            lcd_tft_fill_rect(p->x, bot_y, PIPE_SPEED, bot_h, COL_PIPE);
-            if (bot_h > 10) lcd_tft_fill_rect(p->x, bot_y, PIPE_SPEED, 8, COL_PIPE_DARK);
-        }
+        if (top_h > 0) lcd_tft_fill_rect(p->x, pt, PIPE_SPEED, top_h, COL_PIPE);
+        if (bot_h > 0) lcd_tft_fill_rect(p->x, bot_y, PIPE_SPEED, bot_h, COL_PIPE);
     }
 
     // Recycle pipe once completely off the left edge
@@ -275,11 +306,6 @@ void flappy_bird_update(bool flap_edge)
     }
 
     int cur_y = (int)s_bird_y;
-    if (cur_y != s_prev_bird_y) {
-        erase_bird(s_bird_x, s_prev_bird_y);
-        s_prev_bird_y = cur_y;
-    }
-
     bool hit = (cur_y + BIRD_H >= pb);
 
     for (int i = 0; i < NUM_PIPES; i++) {
@@ -308,7 +334,8 @@ void flappy_bird_update(bool flap_edge)
         }
     }
 
-    draw_bird(s_bird_x, cur_y);
+    draw_bird_atomic(s_bird_x, s_prev_bird_y, cur_y);
+    s_prev_bird_y = cur_y;
 
     if (hit) {
         s_state = GAME_OVER;

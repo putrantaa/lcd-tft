@@ -452,6 +452,7 @@ static void lcd_tft_task(void *arg)
     bool long_press_handled = false;
     TickType_t btn_down_tick = 0;
     TickType_t last_switch_tick = 0;
+    TickType_t game_last_wake = 0;
     char buf[48];
 
     // Fixed x for HH:MM:SS (8 chars * 6 * 5 = 240 px) so seconds overwrite cleanly with zero flicker
@@ -512,6 +513,7 @@ static void lcd_tft_task(void *arg)
                 last_sec = -1;
             } else {
                 flappy_bird_enter();
+                game_last_wake = xTaskGetTickCount();
             }
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
@@ -519,7 +521,7 @@ static void lcd_tft_task(void *arg)
 
         if (page == PAGE_GAME) {
             flappy_bird_update(game_flap);
-            vTaskDelay(pdMS_TO_TICKS(30));
+            vTaskDelayUntil(&game_last_wake, pdMS_TO_TICKS(28));
             continue;
         }
 

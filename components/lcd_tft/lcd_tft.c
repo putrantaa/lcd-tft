@@ -452,6 +452,61 @@ esp_err_t lcd_tft_draw_bitmap_1bit(int x, int y, int w, int h, const uint8_t *bi
     return ret;
 }
 
+esp_err_t lcd_tft_draw_rgb565_rect(int x, int y, int w, int h, const uint16_t *pixels)
+{
+    ESP_RETURN_ON_FALSE(pixels && w > 0 && h > 0, ESP_ERR_INVALID_ARG, TAG, "invalid rgb565 arg");
+    ESP_RETURN_ON_FALSE(s_lock && s_panel && s_buf, ESP_ERR_INVALID_STATE, TAG, "not initialized");
+
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = (x + w) > LCD_TFT_H_RES ? LCD_TFT_H_RES : (x + w);
+    int y1 = (y + h) > LCD_TFT_V_RES ? LCD_TFT_V_RES : (y + h);
+    if (x0 >= x1 || y0 >= y1) {
+        return ESP_OK;
+    }
+
+    const int cw = x1 - x0;
+    const int max_rows = (LCD_TFT_H_RES * LCD_TFT_BUF_LINES) / cw;
+    const int step_rows = max_rows > 0 ? max_rows : 1;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t ret = ESP_OK;
+
+    for (int sy = y0; sy < y1; sy += step_rows) {
+        const int rows = (y1 - sy) < step_rows ? (y1 - sy) : step_rows;
+#if CONFIG_LCD_TFT_CONTROLLER_ILI9488
+        uint8_t *p = s_buf;
+#else
+        uint16_t *p = (uint16_t *)s_buf;
+#endif
+        for (int r = 0; r < rows; r++) {
+            const uint16_t *src = pixels + (sy + r - y) * w + (x0 - x);
+            for (int c = 0; c < cw; c++) {
+                uint16_t px = src[c];
+#if CONFIG_LCD_TFT_CONTROLLER_ILI9488
+                *p++ = (uint8_t)((px >> 8) & 0xF8);
+                *p++ = (uint8_t)((px >> 3) & 0xFC);
+                *p++ = (uint8_t)((px << 3) & 0xF8);
+#else
+                *p++ = (uint16_t)((px >> 8) | (px << 8));
+#endif
+            }
+        }
+        xSemaphoreTake(s_trans_done, 0);
+        ret = esp_lcd_panel_draw_bitmap(s_panel, x0, sy, x0 + cw, sy + rows, s_buf);
+        if (ret != ESP_OK) {
+            break;
+        }
+        if (xSemaphoreTake(s_trans_done, LCD_TFT_TRANS_TIMEOUT) != pdTRUE) {
+            ret = ESP_ERR_TIMEOUT;
+            break;
+        }
+    }
+
+    xSemaphoreGive(s_lock);
+    return ret;
+}
+
 esp_err_t lcd_tft_touch_init(void)
 {
 #if CONFIG_LCD_TFT_TOUCH_ENABLED

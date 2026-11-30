@@ -95,6 +95,13 @@ esp_err_t lcd_tft_draw_bitmap_1bit(int x, int y, int w, int h, const uint8_t *bi
                                    uint16_t fg, uint16_t bg);
 
 /**
+ * @brief Draw an RGB565 pixel buffer (row-major, w * h pixels) at (x, y).
+ *
+ * Automatically converts to 18-bit RGB666 on ILI9488. Clipped to the screen.
+ */
+esp_err_t lcd_tft_draw_rgb565_rect(int x, int y, int w, int h, const uint16_t *pixels);
+
+/**
  * @brief Initialize the XPT2046 touch controller on the shared LCD SPI bus.
  *
  * Must be called after lcd_tft_init(). Returns ESP_OK if touch is disabled in Kconfig.
