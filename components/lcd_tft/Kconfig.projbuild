@@ -1,0 +1,245 @@
+menu "LCD TFT Configuration"
+
+    choice LCD_TFT_CONTROLLER
+        prompt "LCD controller"
+        default LCD_TFT_CONTROLLER_ILI9488
+        help
+            Select the controller IC of the SPI TFT panel.
+
+        config LCD_TFT_CONTROLLER_ILI9488
+            bool "ILI9488 (18-bit RGB666 over SPI)"
+            help
+                Use ILI9488 over 4-wire SPI (18-bit RGB666 pixel format, 3 bytes/pixel).
+
+        config LCD_TFT_CONTROLLER_ILI9341
+            bool "ILI9341 (16-bit RGB565 over SPI)"
+            help
+                Use the espressif/esp_lcd_ili9341 managed component in 16-bit RGB565 mode.
+
+        config LCD_TFT_CONTROLLER_ST7789
+            bool "ST7789 (16-bit RGB565 over SPI)"
+            help
+                Use the ST7789 driver built into the ESP-IDF esp_lcd component.
+    endchoice
+
+    menu "SPI bus and pins"
+
+        choice LCD_TFT_SPI_HOST
+            prompt "SPI host"
+            default LCD_TFT_SPI_HOST_SPI2
+            help
+                SPI peripheral used to drive the LCD.
+
+            config LCD_TFT_SPI_HOST_SPI2
+                bool "SPI2_HOST"
+            config LCD_TFT_SPI_HOST_SPI3
+                bool "SPI3_HOST"
+                depends on SOC_SPI_PERIPH_NUM > 2
+        endchoice
+
+        config LCD_TFT_PIXEL_CLOCK_MHZ
+            int "SPI pixel clock (MHz)"
+            range 1 80
+            default 24
+            help
+                SPI clock frequency for the LCD. Lower it if the image is corrupted
+                (long wires, breadboard, etc.).
+
+        config LCD_TFT_PIN_SCLK
+            int "SCLK GPIO"
+            range 0 56
+            default 18
+            help
+                GPIO connected to the LCD SCK/SCL pin.
+
+        config LCD_TFT_PIN_MOSI
+            int "MOSI GPIO"
+            range 0 56
+            default 23
+            help
+                GPIO connected to the LCD SDA/MOSI/DIN pin.
+
+        config LCD_TFT_PIN_MISO
+            int "MISO GPIO (-1 if not used)"
+            range -1 56
+            default 19
+            help
+                GPIO connected to the LCD SDO/MISO/DOUT pin (or shared SPI bus MISO).
+                Set to -1 if reading from the LCD is not used.
+
+        config LCD_TFT_PIN_CS
+            int "CS GPIO (-1 if not used)"
+            range -1 56
+            default 5
+            help
+                GPIO connected to the LCD chip-select pin. Use -1 if CS is tied low.
+
+        config LCD_TFT_PIN_DC
+            int "DC GPIO"
+            range 0 56
+            default 2
+            help
+                GPIO connected to the LCD data/command (DC/RS/A0) pin.
+
+        config LCD_TFT_PIN_RST
+            int "RESET GPIO (-1 if not used)"
+            range -1 56
+            default 4
+            help
+                GPIO connected to the LCD reset pin. Use -1 if reset is tied to EN/3V3.
+
+        config LCD_TFT_PIN_BL
+            int "Backlight GPIO (-1 if not used)"
+            range -1 56
+            default 32
+            help
+                GPIO controlling the LCD backlight (LED/BLK pin). Use -1 if the
+                backlight is always on.
+
+        config LCD_TFT_BL_ON_LEVEL
+            int "Backlight ON level"
+            range 0 1
+            default 1
+            depends on LCD_TFT_PIN_BL >= 0
+            help
+                Logic level that turns the backlight on.
+
+    endmenu
+
+    menu "Panel geometry and orientation"
+
+        config LCD_TFT_H_RES
+            int "Horizontal resolution (pixels, after rotation)"
+            range 16 1024
+            default 320
+            help
+                Visible width of the display in the orientation you use.
+                Set to 320 for portrait on a 320x480 module.
+
+        config LCD_TFT_V_RES
+            int "Vertical resolution (pixels, after rotation)"
+            range 16 1024
+            default 480
+            help
+                Visible height of the display in the orientation you use.
+                Set to 480 for portrait on a 320x480 module.
+
+        config LCD_TFT_SWAP_XY
+            bool "Swap X/Y (rotate 90 degrees / landscape)"
+            default n
+
+        config LCD_TFT_MIRROR_X
+            bool "Mirror X"
+            default n
+
+        config LCD_TFT_MIRROR_Y
+            bool "Mirror Y"
+            default y if LCD_TFT_CONTROLLER_ILI9488
+            default n
+
+        config LCD_TFT_X_GAP
+            int "X offset (gap)"
+            range 0 320
+            default 0
+            help
+                Column offset inside controller RAM. Needed by some small panels,
+                e.g. 135x240 ST7789 (52/40) or 240x240 ST7789 (0/80).
+
+        config LCD_TFT_Y_GAP
+            int "Y offset (gap)"
+            range 0 320
+            default 0
+            help
+                Row offset inside controller RAM.
+
+        config LCD_TFT_INVERT_COLOR
+            bool "Invert colors"
+            default y if LCD_TFT_CONTROLLER_ST7789
+            default n
+            help
+                Most ST7789 IPS modules need inversion enabled; most ILI9488/ILI9341
+                modules do not. Toggle this if black appears white.
+
+        config LCD_TFT_BGR_ORDER
+            bool "Use BGR element order"
+            default y if LCD_TFT_CONTROLLER_ILI9488 || LCD_TFT_CONTROLLER_ILI9341
+            default n
+            help
+                Toggle this if red and blue are swapped.
+
+    endmenu
+
+    menu "Touch Configuration (XPT2046)"
+
+        config LCD_TFT_TOUCH_ENABLED
+            bool "Enable XPT2046 SPI touch controller"
+            default n
+            help
+                Enable resistive touch using the XPT2046 controller.
+
+        config LCD_TFT_TOUCH_SEPARATE_SPI
+            bool "Use separate SPI bus for touch (recommended for ILI9488)"
+            depends on LCD_TFT_TOUCH_ENABLED && SOC_SPI_PERIPH_NUM > 2
+            default y
+            help
+                Run XPT2046 on the other SPI host (SPI2 if LCD uses SPI3, or vice versa)
+                so T_DIN / T_CLK do not electrically load the LCD SPI lines.
+
+        config LCD_TFT_TOUCH_PIN_CLK
+            int "Touch CLK GPIO (T_CLK)"
+            depends on LCD_TFT_TOUCH_ENABLED && LCD_TFT_TOUCH_SEPARATE_SPI
+            range 0 56
+            default 25
+            help
+                Dedicated GPIO connected to T_CLK.
+
+        config LCD_TFT_TOUCH_PIN_MOSI
+            int "Touch DIN/MOSI GPIO (T_DIN)"
+            depends on LCD_TFT_TOUCH_ENABLED && LCD_TFT_TOUCH_SEPARATE_SPI
+            range 0 56
+            default 26
+            help
+                Dedicated GPIO connected to T_DIN.
+
+        config LCD_TFT_TOUCH_PIN_MISO
+            int "Touch DO/MISO GPIO (T_DO)"
+            depends on LCD_TFT_TOUCH_ENABLED && LCD_TFT_TOUCH_SEPARATE_SPI
+            range 0 56
+            default 27
+            help
+                Dedicated GPIO connected to T_DO.
+
+        config LCD_TFT_TOUCH_PIN_CS
+            int "Touch CS GPIO (T_CS)"
+            depends on LCD_TFT_TOUCH_ENABLED
+            range 0 56
+            default 14
+            help
+                GPIO connected to the touch controller chip-select (T_CS) pin.
+
+        config LCD_TFT_TOUCH_PIN_IRQ
+            int "Touch IRQ GPIO (T_IRQ, -1 if not used)"
+            depends on LCD_TFT_TOUCH_ENABLED
+            range -1 56
+            default 15
+            help
+                GPIO connected to the touch controller interrupt (T_IRQ, active low) pin.
+
+        config LCD_TFT_TOUCH_SWAP_XY
+            bool "Swap touch X/Y"
+            depends on LCD_TFT_TOUCH_ENABLED
+            default n
+
+        config LCD_TFT_TOUCH_MIRROR_X
+            bool "Mirror touch X"
+            depends on LCD_TFT_TOUCH_ENABLED
+            default n
+
+        config LCD_TFT_TOUCH_MIRROR_Y
+            bool "Mirror touch Y"
+            depends on LCD_TFT_TOUCH_ENABLED
+            default n
+
+    endmenu
+
+endmenu

@@ -1,0 +1,31 @@
+menu "Weather Service Configuration"
+
+    config WEATHER_ENABLED
+        bool "Enable weather forecast (Open-Meteo)"
+        default y
+        help
+            Fetch current weather and 7-day forecast from Open-Meteo over HTTPS.
+            Requires Wi-Fi credentials in "Clock Application Configuration".
+
+    config WEATHER_LOCATION_NAME
+        string "Location name (displayed on LCD)"
+        depends on WEATHER_ENABLED
+        default "Yogyakarta"
+
+    config WEATHER_LATITUDE
+        string "Latitude"
+        depends on WEATHER_ENABLED
+        default "-7.766071523004749"
+
+    config WEATHER_LONGITUDE
+        string "Longitude"
+        depends on WEATHER_ENABLED
+        default "110.3355753412671"
+
+    config WEATHER_UPDATE_INTERVAL_MIN
+        int "Refresh interval (minutes)"
+        depends on WEATHER_ENABLED
+        range 5 180
+        default 30
+
+endmenu

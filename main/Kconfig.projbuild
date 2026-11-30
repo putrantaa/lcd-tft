@@ -1,0 +1,75 @@
+menu "Clock Application Configuration"
+
+    config CLOCK_TIMEZONE
+        string "POSIX timezone"
+        default "WIB-7"
+        help
+            POSIX TZ string used for local time. Examples:
+            "WIB-7" (UTC+7, Jakarta/Yogyakarta), "WITA-8", "WIT-9", "UTC0",
+            "CET-1CEST,M3.5.0,M10.5.0/3".
+
+    config CLOCK_USE_SNTP
+        bool "Synchronize time via Wi-Fi + SNTP"
+        default n
+        help
+            When disabled, the clock starts from the firmware build time.
+            When enabled, the device connects to Wi-Fi and gets the current
+            time from an NTP server (the build time is shown until synced).
+
+    config CLOCK_WIFI_SSID
+        string "Wi-Fi SSID"
+        depends on CLOCK_USE_SNTP || WEATHER_ENABLED
+        default ""
+        help
+            SSID of the access point. Keep secrets out of version control:
+            set it in menuconfig only (sdkconfig is a generated file).
+
+    config CLOCK_WIFI_PASSWORD
+        string "Wi-Fi password"
+        depends on CLOCK_USE_SNTP || WEATHER_ENABLED
+        default ""
+        help
+            Wi-Fi password (leave empty for open networks).
+
+    config CLOCK_SNTP_SERVER
+        string "SNTP server"
+        depends on CLOCK_USE_SNTP
+        default "pool.ntp.org"
+
+    config CLOCK_LCD_TASK_STACK_SIZE
+        int "LCD task stack size (bytes)"
+        range 2048 16384
+        default 4096
+
+    config CLOCK_LCD_TASK_PRIORITY
+        int "LCD task priority"
+        range 1 24
+        default 5
+
+    config CLOCK_BTN_PAGE_GPIO
+        int "Page switch button GPIO (-1 to disable)"
+        range -1 39
+        default 13
+        help
+            GPIO connected to the external momentary push button used to switch
+            between Page 1 (Clock & Weather) and Page 2 (World Map).
+            Wire the button between this GPIO and GND (internal pull-up is used).
+
+    config CLOCK_BTN_ACTIVE_LOW
+        bool "Button is active LOW (wired to GND)"
+        depends on CLOCK_BTN_PAGE_GPIO >= 0
+        default y
+        help
+            Enable internal pull-up and trigger when the button pulls the GPIO LOW.
+            Disable for an active-HIGH button wired to 3.3V (uses internal pull-down).
+
+    config CLOCK_BTN_ACTION_GPIO
+        int "Optional 2nd button GPIO for Game Flap (-1 = use Page button)"
+        range -1 39
+        default -1
+        help
+            Optional second button dedicated to flapping on Page 3 (Flappy Bird).
+            When set to -1, the Page button handles both: short press = Flap,
+            hold >= 700 ms = exit back to Page 1.
+
+endmenu
