@@ -64,18 +64,23 @@ static int random_gap_y(void)
     return min_y + (int)(esp_random() % (uint32_t)(max_y - min_y));
 }
 
-static void draw_hud(void)
+static void draw_hud_scores(void)
 {
     const int sw = lcd_tft_width();
     char buf[24];
-    lcd_tft_fill_rect(0, 0, sw, HUD_H, COL_HUD);
 
-    snprintf(buf, sizeof(buf), "SCORE:%d", s_score);
+    snprintf(buf, sizeof(buf), "SCORE:%-3d", s_score);
     lcd_tft_draw_string(10, 8, buf, 2, LCD_TFT_COLOR_WHITE, COL_HUD);
 
-    snprintf(buf, sizeof(buf), "BEST:%d", s_best);
+    snprintf(buf, sizeof(buf), "BEST:%-3d", s_best);
     int bw = lcd_tft_text_width(buf, 2);
     lcd_tft_draw_string(sw - bw - 8, 8, buf, 2, LCD_TFT_COLOR_YELLOW, COL_HUD);
+}
+
+static void draw_hud(void)
+{
+    lcd_tft_fill_rect(0, 0, lcd_tft_width(), HUD_H, COL_HUD);
+    draw_hud_scores();
 }
 
 static void draw_ground(void)
@@ -145,28 +150,6 @@ static void draw_bird_atomic(int x, int prev_y, int cur_y)
 static void draw_bird(int x, int y)
 {
     draw_bird_atomic(x, y, y);
-}
-
-static void draw_pipe_full(const pipe_t *p)
-{
-    const int pt = play_top();
-    const int pb = play_bottom();
-    int top_h = p->gap_y - pt;
-    int bot_y = p->gap_y + PIPE_GAP;
-    int bot_h = pb - bot_y;
-
-    if (top_h > 0) {
-        lcd_tft_fill_rect(p->x, pt, PIPE_W, top_h, COL_PIPE);
-        if (top_h > 10) {
-            lcd_tft_fill_rect(p->x, p->gap_y - 8, PIPE_W, 8, COL_PIPE_DARK);
-        }
-    }
-    if (bot_h > 0) {
-        lcd_tft_fill_rect(p->x, bot_y, PIPE_W, bot_h, COL_PIPE);
-        if (bot_h > 10) {
-            lcd_tft_fill_rect(p->x, bot_y, PIPE_W, 8, COL_PIPE_DARK);
-        }
-    }
 }
 
 /* Incrementally shift pipe left by PIPE_SPEED pixels with minimal SPI traffic */
@@ -311,19 +294,14 @@ void flappy_bird_update(bool flap_edge)
     for (int i = 0; i < NUM_PIPES; i++) {
         scroll_pipe(&s_pipes[i]);
 
-        // Redraw full pipe if it just entered the screen
-        if (s_pipes[i].x < lcd_tft_width() && s_pipes[i].x >= lcd_tft_width() - PIPE_SPEED) {
-            draw_pipe_full(&s_pipes[i]);
-        }
-
-        // Score when bird passes pipe center
+        // Score when bird passes pipe
         if (!s_pipes[i].scored && (s_pipes[i].x + PIPE_W) < s_bird_x) {
             s_pipes[i].scored = true;
             s_score++;
             if (s_score > s_best) {
                 s_best = s_score;
             }
-            draw_hud();
+            draw_hud_scores();
         }
 
         // AABB collision check
