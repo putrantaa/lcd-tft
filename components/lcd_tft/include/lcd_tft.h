@@ -57,6 +57,12 @@ int lcd_tft_height(void);
 /** @brief Get the underlying esp_lcd panel handle (NULL before init) */
 esp_lcd_panel_handle_t lcd_tft_get_panel(void);
 
+/** @brief Get the underlying esp_lcd panel IO handle (NULL before init) */
+esp_lcd_panel_io_handle_t lcd_tft_get_io(void);
+
+/** @brief Re-register lcd_tft's internal color_trans_done callback (e.g. after LVGL detaches) */
+esp_err_t lcd_tft_restore_io_cb(void);
+
 /**
  * @brief Fill a rectangle with a solid color. The rectangle is clipped to the screen.
  */

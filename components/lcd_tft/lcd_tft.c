@@ -227,6 +227,20 @@ esp_lcd_panel_handle_t lcd_tft_get_panel(void)
     return s_panel;
 }
 
+esp_lcd_panel_io_handle_t lcd_tft_get_io(void)
+{
+    return s_io;
+}
+
+esp_err_t lcd_tft_restore_io_cb(void)
+{
+    ESP_RETURN_ON_FALSE(s_io != NULL, ESP_ERR_INVALID_STATE, TAG, "not initialized");
+    const esp_lcd_panel_io_callbacks_t cbs = {
+        .on_color_trans_done = lcd_tft_on_color_trans_done,
+    };
+    return esp_lcd_panel_io_register_event_callbacks(s_io, &cbs, NULL);
+}
+
 int lcd_tft_text_width(const char *text, uint8_t scale)
 {
     if (!text || scale == 0) {

@@ -21,6 +21,7 @@
 #include "weather_service.h"
 #include "world_map.h"
 #include "flappy_bird.h"
+#include "ui_weather.h"
 #if CONFIG_CLOCK_USE_SNTP || CONFIG_WEATHER_ENABLED
 #include "esp_wifi.h"
 #include "esp_event.h"
@@ -39,14 +40,6 @@ static volatile bool s_time_synced = false;
 #if CONFIG_CLOCK_USE_SNTP || CONFIG_WEATHER_ENABLED
 static EventGroupHandle_t s_wifi_ev;
 #endif
-
-static const char *const DAY_NAMES[] = {
-    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
-};
-static const char *const MONTH_NAMES[] = {
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
-};
 
 /* ------------------------------------------------------------------------- */
 /* Time & Wi-Fi                                                              */
@@ -141,17 +134,8 @@ static void network_init_task(void *arg)
 #endif // CONFIG_CLOCK_USE_SNTP || CONFIG_WEATHER_ENABLED
 
 /* ------------------------------------------------------------------------- */
-/* LCD UI helpers (480x320 landscape dashboard)                              */
+/* LCD UI helpers (for Page 2 World Map)                                     */
 /* ------------------------------------------------------------------------- */
-
-static uint16_t weather_color(int wmo_code)
-{
-    if (wmo_code == 0 || wmo_code == 1) return LCD_TFT_COLOR_YELLOW;
-    if (wmo_code == 2 || wmo_code == 3 || wmo_code == 45 || wmo_code == 48) return LCD_TFT_COLOR_GRAY;
-    if ((wmo_code >= 51 && wmo_code <= 67) || (wmo_code >= 80 && wmo_code <= 82)) return LCD_TFT_COLOR_CYAN;
-    if (wmo_code >= 95 && wmo_code <= 99) return LCD_TFT_COLOR_ORANGE;
-    return LCD_TFT_COLOR_WHITE;
-}
 
 /* Clear a horizontal box and draw centered text inside it */
 static void draw_centered_box(int bx, int by, int bw, const char *text, uint8_t scale, uint16_t fg, uint16_t bg)
@@ -164,114 +148,6 @@ static void draw_centered_box(int bx, int by, int bw, const char *text, uint8_t 
     }
     lcd_tft_fill_rect(bx, by, bw, bh, bg);
     lcd_tft_draw_string(tx, by, text, scale, fg, bg);
-}
-
-static void draw_weather_today(const weather_data_t *w, uint16_t bg)
-{
-    const bool portrait = lcd_tft_height() > lcd_tft_width();
-    const int bx = portrait ? 0 : 282;
-    const int bw = portrait ? lcd_tft_width() : (lcd_tft_width() - bx - 4);
-    char buf[40];
-
-#if CONFIG_WEATHER_ENABLED
-    draw_centered_box(bx, portrait ? 170 : 16, bw, CONFIG_WEATHER_LOCATION_NAME, 2, LCD_TFT_COLOR_CYAN, bg);
-#else
-    draw_centered_box(bx, portrait ? 170 : 16, bw, "Weather Off", 2, LCD_TFT_COLOR_GRAY, bg);
-    return;
-#endif
-
-    if (!w || !w->valid) {
-        draw_centered_box(bx, portrait ? 210 : 68, bw, "Waiting...", 2, LCD_TFT_COLOR_GRAY, bg);
-        return;
-    }
-
-    if (portrait) {
-        snprintf(buf, sizeof(buf), "%.1f C", w->current.temperature_c);
-        draw_centered_box(bx, 194, bw, buf, 4, LCD_TFT_COLOR_ORANGE, bg);
-
-        draw_centered_box(bx, 232, bw, weather_code_to_str(w->current.wmo_code), 2,
-                          weather_color(w->current.wmo_code), bg);
-
-        snprintf(buf, sizeof(buf), "Hum:%d%%  Wind:%.0fkm/h", w->current.humidity_pct, w->current.wind_kmh);
-        draw_centered_box(bx, 254, bw, buf, 2, LCD_TFT_COLOR_WHITE, bg);
-    } else {
-        snprintf(buf, sizeof(buf), "%.1f C", w->current.temperature_c);
-        draw_centered_box(bx, 48, bw, buf, 4, LCD_TFT_COLOR_ORANGE, bg);
-
-        draw_centered_box(bx, 96, bw, weather_code_to_str(w->current.wmo_code), 2,
-                          weather_color(w->current.wmo_code), bg);
-
-        snprintf(buf, sizeof(buf), "Hum: %d%%", w->current.humidity_pct);
-        draw_centered_box(bx, 124, bw, buf, 2, LCD_TFT_COLOR_WHITE, bg);
-
-        snprintf(buf, sizeof(buf), "Wind: %.0f km/h", w->current.wind_kmh);
-        draw_centered_box(bx, 148, bw, buf, 2, LCD_TFT_COLOR_GRAY, bg);
-    }
-}
-
-static void draw_weather_forecast(const weather_data_t *w, uint16_t bg)
-{
-    const bool portrait = lcd_tft_height() > lcd_tft_width();
-
-    if (portrait) {
-        const int y_top = 282;
-        lcd_tft_fill_rect(0, y_top, lcd_tft_width(), lcd_tft_height() - y_top, bg);
-
-        if (!w || !w->valid || w->day_count <= 0) {
-            draw_centered_box(0, 360, lcd_tft_width(), "Forecast: Waiting...", 2, LCD_TFT_COLOR_GRAY, bg);
-            return;
-        }
-
-        char buf[24];
-        for (int i = 0; i < w->day_count; i++) {
-            const weather_day_t *d = &w->days[i];
-            const int ry = 288 + i * 26;
-
-            lcd_tft_draw_string(12, ry, d->day_name, 2,
-                                i == 0 ? LCD_TFT_COLOR_CYAN : LCD_TFT_COLOR_WHITE, bg);
-            lcd_tft_draw_string(70, ry, weather_code_to_short(d->wmo_code), 2,
-                                weather_color(d->wmo_code), bg);
-
-            snprintf(buf, sizeof(buf), "%2d/%2d C", (int)lroundf(d->temp_max_c), (int)lroundf(d->temp_min_c));
-            lcd_tft_draw_string(142, ry, buf, 2, LCD_TFT_COLOR_YELLOW, bg);
-
-            snprintf(buf, sizeof(buf), "%3d%%", d->precip_prob_pct);
-            lcd_tft_draw_string(256, ry, buf, 2, LCD_TFT_COLOR_CYAN, bg);
-        }
-        return;
-    }
-
-    const int y_top = 186;
-    const int col_w = (lcd_tft_width() - 4) / WEATHER_FORECAST_DAYS; // 68 px on 480w
-
-    if (!w || !w->valid || w->day_count <= 0) {
-        draw_centered_box(0, 240, lcd_tft_width(), "7-Day Forecast: Waiting for Wi-Fi...", 2, LCD_TFT_COLOR_GRAY, bg);
-        return;
-    }
-
-    lcd_tft_fill_rect(0, y_top, lcd_tft_width(), lcd_tft_height() - y_top, bg);
-
-    char buf[24];
-    for (int i = 0; i < w->day_count; i++) {
-        const weather_day_t *d = &w->days[i];
-        const int cx = 2 + i * col_w;
-
-        if (i > 0) {
-            lcd_tft_fill_rect(cx - 1, 192, 1, 120, LCD_TFT_COLOR_NAVY);
-        }
-
-        draw_centered_box(cx, 194, col_w - 2, d->day_name, 2,
-                          i == 0 ? LCD_TFT_COLOR_CYAN : LCD_TFT_COLOR_WHITE, bg);
-
-        draw_centered_box(cx, 224, col_w - 2, weather_code_to_short(d->wmo_code), 2,
-                          weather_color(d->wmo_code), bg);
-
-        snprintf(buf, sizeof(buf), "%d/%d", (int)lroundf(d->temp_max_c), (int)lroundf(d->temp_min_c));
-        draw_centered_box(cx, 256, col_w - 2, buf, 2, LCD_TFT_COLOR_YELLOW, bg);
-
-        snprintf(buf, sizeof(buf), "%d%%", d->precip_prob_pct);
-        draw_centered_box(cx, 286, col_w - 2, buf, 2, LCD_TFT_COLOR_CYAN, bg);
-    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -398,20 +274,6 @@ static bool action_button_is_pressed(void)
 #endif
 }
 
-static void draw_clock_page_static(bool portrait, const weather_data_t *w, uint16_t bg)
-{
-    lcd_tft_fill_screen(bg);
-    if (portrait) {
-        lcd_tft_fill_rect(12, 160, lcd_tft_width() - 24, 2, LCD_TFT_COLOR_GRAY);
-        lcd_tft_fill_rect(12, 276, lcd_tft_width() - 24, 2, LCD_TFT_COLOR_GRAY);
-    } else {
-        lcd_tft_fill_rect(276, 8, 2, 164, LCD_TFT_COLOR_GRAY);
-        lcd_tft_fill_rect(8, 180, lcd_tft_width() - 16, 2, LCD_TFT_COLOR_GRAY);
-    }
-    draw_weather_today(w, bg);
-    draw_weather_forecast(w, bg);
-}
-
 /* ------------------------------------------------------------------------- */
 /* LCD FreeRTOS task                                                         */
 /* ------------------------------------------------------------------------- */
@@ -432,20 +294,19 @@ static void lcd_tft_task(void *arg)
         ESP_LOGW(TAG, "Touch init failed; continuing without touch");
     }
     page_button_init();
+    ESP_ERROR_CHECK(ui_weather_init());
 
     const bool portrait = lcd_tft_height() > lcd_tft_width();
-    const int clock_w = portrait ? lcd_tft_width() : 274;
-    const int y_day = portrait ? 14 : 18;
-    const int y_date = portrait ? 48 : 54;
-    const int y_time = portrait ? 78 : 88;
-    const int y_footer = portrait ? 132 : 148;
 
     ui_page_t page = PAGE_CLOCK;
     weather_data_t weather = {0};
-    draw_clock_page_static(portrait, NULL, bg);
 
-    int last_sec = -1, last_mday = -1;
-    bool last_synced = !s_time_synced;
+    time_t init_now = time(NULL);
+    struct tm init_tm;
+    localtime_r(&init_now, &init_tm);
+    ESP_ERROR_CHECK(ui_weather_enter(&init_tm, s_time_synced, NULL));
+
+    int last_sec = -1;
     uint32_t last_weather_gen = 0;
     bool was_btn = false;
     bool was_act = false;
@@ -455,15 +316,13 @@ static void lcd_tft_task(void *arg)
     TickType_t game_last_wake = 0;
     char buf[48];
 
-    // Fixed x for HH:MM:SS (8 chars * 6 * 5 = 240 px) so seconds overwrite cleanly with zero flicker
-    const int time_x = (clock_w - (8 * LCD_TFT_FONT_W * 5 - 5)) / 2;
-
     while (1) {
         TickType_t now_tick = xTaskGetTickCount();
         bool btn = page_button_is_pressed() || lcd_tft_touch_read(NULL, NULL);
         bool act = action_button_is_pressed();
         bool btn_edge = btn && !was_btn;
         bool act_edge = act && !was_act;
+        (void)act_edge;
 
         if (btn_edge) {
             btn_down_tick = now_tick;
@@ -501,13 +360,20 @@ static void lcd_tft_task(void *arg)
 
         if (switch_page) {
             last_switch_tick = now_tick;
+            ui_page_t prev_page = page;
             page = (ui_page_t)((page + 1) % 3);
             ESP_LOGI(TAG, "Switched to page %d", (int)page + 1);
+
+            if (prev_page == PAGE_CLOCK) {
+                ui_weather_exit();
+            }
+
             if (page == PAGE_CLOCK) {
-                draw_clock_page_static(portrait, weather.valid ? &weather : NULL, bg);
-                last_sec = -1;
-                last_mday = -1;
-                last_synced = !s_time_synced;
+                time_t now_s = time(NULL);
+                struct tm t_s;
+                localtime_r(&now_s, &t_s);
+                ui_weather_enter(&t_s, s_time_synced, weather.valid ? &weather : NULL);
+                last_sec = t_s.tm_sec;
             } else if (page == PAGE_MAP) {
                 draw_map_page(weather.valid ? &weather : NULL, bg);
                 last_sec = -1;
@@ -533,29 +399,7 @@ static void lcd_tft_task(void *arg)
             last_sec = t.tm_sec;
 
             if (page == PAGE_CLOCK) {
-                // Time: redraw every second in place
-                snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
-                lcd_tft_draw_string(time_x, y_time, buf, 5, LCD_TFT_COLOR_YELLOW, bg);
-
-                // Day & Date: redraw only when date changes
-                if (t.tm_mday != last_mday) {
-                    last_mday = t.tm_mday;
-                    draw_centered_box(0, y_day, clock_w, DAY_NAMES[t.tm_wday], 3, LCD_TFT_COLOR_CYAN, bg);
-                    snprintf(buf, sizeof(buf), "%d %s %d", t.tm_mday, MONTH_NAMES[t.tm_mon], t.tm_year + 1900);
-                    draw_centered_box(0, y_date, clock_w, buf, 2, LCD_TFT_COLOR_WHITE, bg);
-                    ESP_LOGI(TAG, "%s, %s", DAY_NAMES[t.tm_wday], buf);
-                }
-
-                // Footer: timezone + time source status
-                bool synced = s_time_synced;
-                if (synced != last_synced) {
-                    last_synced = synced;
-                    char tz[8];
-                    strftime(tz, sizeof(tz), "%Z", &t);
-                    snprintf(buf, sizeof(buf), "%s | %s", tz, synced ? "NTP synced" : "build time");
-                    draw_centered_box(0, y_footer, clock_w, buf, 2,
-                                      synced ? LCD_TFT_COLOR_GREEN : LCD_TFT_COLOR_GRAY, bg);
-                }
+                ui_weather_update_time(&t, s_time_synced);
             } else {
                 // Live clock on Map page
                 snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
@@ -567,8 +411,7 @@ static void lcd_tft_task(void *arg)
         if (weather_service_get_data(&weather) && weather.generation != last_weather_gen) {
             last_weather_gen = weather.generation;
             if (page == PAGE_CLOCK) {
-                draw_weather_today(&weather, bg);
-                draw_weather_forecast(&weather, bg);
+                ui_weather_update_weather(&weather);
             } else {
                 draw_map_page(&weather, bg);
             }
