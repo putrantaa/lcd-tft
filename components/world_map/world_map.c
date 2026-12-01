@@ -121,6 +121,12 @@ static void build_map_bitmap(void)
     s_map_ready = true;
 }
 
+const uint8_t *world_map_get_bitmap(void)
+{
+    build_map_bitmap();
+    return s_map_bitmap;
+}
+
 esp_err_t world_map_draw(int x, int y, float lat, float lon)
 {
     build_map_bitmap();

@@ -134,24 +134,7 @@ static void network_init_task(void *arg)
 #endif // CONFIG_CLOCK_USE_SNTP || CONFIG_WEATHER_ENABLED
 
 /* ------------------------------------------------------------------------- */
-/* LCD UI helpers (for Page 2 World Map)                                     */
-/* ------------------------------------------------------------------------- */
-
-/* Clear a horizontal box and draw centered text inside it */
-static void draw_centered_box(int bx, int by, int bw, const char *text, uint8_t scale, uint16_t fg, uint16_t bg)
-{
-    const int bh = LCD_TFT_FONT_H * scale;
-    const int tw = lcd_tft_text_width(text, scale) - scale;
-    int tx = bx + (bw - tw) / 2;
-    if (tx < bx) {
-        tx = bx;
-    }
-    lcd_tft_fill_rect(bx, by, bw, bh, bg);
-    lcd_tft_draw_string(tx, by, text, scale, fg, bg);
-}
-
-/* ------------------------------------------------------------------------- */
-/* Page 2: World Map                                                         */
+/* Page navigation & buttons                                                 */
 /* ------------------------------------------------------------------------- */
 
 typedef enum {
@@ -159,66 +142,6 @@ typedef enum {
     PAGE_MAP = 1,
     PAGE_GAME = 2,
 } ui_page_t;
-
-static void draw_map_page(const weather_data_t *w, uint16_t bg)
-{
-    const int sw = lcd_tft_width();
-    const int sh = lcd_tft_height();
-    const bool portrait = sh > sw;
-
-#if CONFIG_WEATHER_ENABLED
-    const float lat = strtof(CONFIG_WEATHER_LATITUDE, NULL);
-    const float lon = strtof(CONFIG_WEATHER_LONGITUDE, NULL);
-    const char *loc_name = CONFIG_WEATHER_LOCATION_NAME;
-#else
-    const float lat = -7.76607f;
-    const float lon = 110.33558f;
-    const char *loc_name = "Yogyakarta";
-#endif
-
-    lcd_tft_fill_screen(bg);
-
-    // Header
-    draw_centered_box(0, 10, sw, "DEVICE LOCATION", 2, LCD_TFT_COLOR_CYAN, bg);
-    lcd_tft_fill_rect(12, 34, sw - 24, 2, LCD_TFT_COLOR_GRAY);
-
-    // World Map (300 x 150) centered horizontally
-    const int map_x = (sw - WORLD_MAP_WIDTH) / 2;
-    const int map_y = portrait ? 72 : 44;
-    world_map_draw(map_x, map_y, lat, lon);
-
-    char buf[48];
-    if (portrait) {
-        draw_centered_box(0, 240, sw, loc_name, 3, LCD_TFT_COLOR_CYAN, bg);
-
-        snprintf(buf, sizeof(buf), "Lat: %.4f", lat);
-        draw_centered_box(0, 280, sw, buf, 2, LCD_TFT_COLOR_WHITE, bg);
-
-        snprintf(buf, sizeof(buf), "Lon: %.4f", lon);
-        draw_centered_box(0, 306, sw, buf, 2, LCD_TFT_COLOR_WHITE, bg);
-
-        if (w && w->valid) {
-            snprintf(buf, sizeof(buf), "%.1f C | %s",
-                     w->current.temperature_c, weather_code_to_str(w->current.wmo_code));
-            draw_centered_box(0, 348, sw, buf, 2, LCD_TFT_COLOR_ORANGE, bg);
-        }
-
-        lcd_tft_fill_rect(12, 434, sw - 24, 2, LCD_TFT_COLOR_GRAY);
-        draw_centered_box(0, 448, sw, "< Press Btn: Game >", 2, LCD_TFT_COLOR_GRAY, bg);
-    } else {
-        snprintf(buf, sizeof(buf), "%s (%.4f, %.4f)", loc_name, lat, lon);
-        draw_centered_box(0, 206, sw, buf, 2, LCD_TFT_COLOR_WHITE, bg);
-
-        if (w && w->valid) {
-            snprintf(buf, sizeof(buf), "%.1f C | %s | Hum %d%%",
-                     w->current.temperature_c, weather_code_to_str(w->current.wmo_code),
-                     w->current.humidity_pct);
-            draw_centered_box(0, 234, sw, buf, 2, LCD_TFT_COLOR_ORANGE, bg);
-        }
-
-        draw_centered_box(0, 292, sw, "< Press Btn: Game >", 2, LCD_TFT_COLOR_GRAY, bg);
-    }
-}
 
 static void page_button_init(void)
 {
@@ -281,7 +204,6 @@ static bool action_button_is_pressed(void)
 static void lcd_tft_task(void *arg)
 {
     (void)arg;
-    const uint16_t bg = LCD_TFT_COLOR_BLACK;
 
     esp_err_t err = lcd_tft_init();
     if (err != ESP_OK) {
@@ -295,8 +217,6 @@ static void lcd_tft_task(void *arg)
     }
     page_button_init();
     ESP_ERROR_CHECK(ui_weather_init());
-
-    const bool portrait = lcd_tft_height() > lcd_tft_width();
 
     ui_page_t page = PAGE_CLOCK;
     weather_data_t weather = {0};
@@ -314,7 +234,6 @@ static void lcd_tft_task(void *arg)
     TickType_t btn_down_tick = 0;
     TickType_t last_switch_tick = 0;
     TickType_t game_last_wake = 0;
-    char buf[48];
 
     while (1) {
         TickType_t now_tick = xTaskGetTickCount();
@@ -364,7 +283,8 @@ static void lcd_tft_task(void *arg)
             page = (ui_page_t)((page + 1) % 3);
             ESP_LOGI(TAG, "Switched to page %d", (int)page + 1);
 
-            if (prev_page == PAGE_CLOCK) {
+            // Detach LVGL only when entering Page 3 (direct-SPI Flappy Bird)
+            if (page == PAGE_GAME && prev_page != PAGE_GAME) {
                 ui_weather_exit();
             }
 
@@ -375,8 +295,11 @@ static void lcd_tft_task(void *arg)
                 ui_weather_enter(&t_s, s_time_synced, weather.valid ? &weather : NULL);
                 last_sec = t_s.tm_sec;
             } else if (page == PAGE_MAP) {
-                draw_map_page(weather.valid ? &weather : NULL, bg);
-                last_sec = -1;
+                time_t now_s = time(NULL);
+                struct tm t_s;
+                localtime_r(&now_s, &t_s);
+                ui_map_enter(&t_s, weather.valid ? &weather : NULL);
+                last_sec = t_s.tm_sec;
             } else {
                 flappy_bird_enter();
                 game_last_wake = xTaskGetTickCount();
@@ -401,9 +324,7 @@ static void lcd_tft_task(void *arg)
             if (page == PAGE_CLOCK) {
                 ui_weather_update_time(&t, s_time_synced);
             } else {
-                // Live clock on Map page
-                snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
-                draw_centered_box(0, portrait ? 44 : 264, lcd_tft_width(), buf, 2, LCD_TFT_COLOR_YELLOW, bg);
+                ui_map_update_time(&t);
             }
         }
 
@@ -413,7 +334,7 @@ static void lcd_tft_task(void *arg)
             if (page == PAGE_CLOCK) {
                 ui_weather_update_weather(&weather);
             } else {
-                draw_map_page(&weather, bg);
+                ui_map_update_weather(&weather);
             }
         }
 

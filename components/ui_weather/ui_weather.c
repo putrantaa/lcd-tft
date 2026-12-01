@@ -3,6 +3,7 @@
  * Layout reference: picture/mockup-display-tft.jpg (320x480 portrait).
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include "esp_check.h"
@@ -11,6 +12,7 @@
 #include "lvgl.h"
 #include "lcd_tft.h"
 #include "weather_service.h"
+#include "world_map.h"
 #include "ui_weather.h"
 
 static const char *TAG = "ui_weather";
@@ -52,6 +54,9 @@ typedef struct {
 
 static bool s_lvgl_inited = false;
 static lv_display_t *s_disp = NULL;
+static int s_last_min = -1;
+static int s_last_mday = -1;
+static int s_last_ntp = -1;
 
 static lv_obj_t *s_lbl_date;
 static lv_obj_t *s_dot_ntp;
@@ -65,6 +70,13 @@ static lv_obj_t *s_lbl_hum;
 static lv_obj_t *s_lbl_wind;
 static lv_obj_t *s_today_temp_dot;
 static forecast_row_ui_t s_rows[WEATHER_FORECAST_DAYS];
+
+/* Page 2 (World Map) widgets */
+static lv_obj_t *s_map_lbl_time;
+static lv_obj_t *s_map_lbl_weather;
+static uint8_t s_lv_map_buf[8 + ((WORLD_MAP_WIDTH + 7) / 8) * WORLD_MAP_HEIGHT];
+static lv_image_dsc_t s_lv_map_dsc;
+static bool s_lv_map_ready = false;
 
 /* Helper: style a plain transparent container */
 static lv_obj_t *create_plain_box(lv_obj_t *parent, int w, int h)
@@ -342,7 +354,7 @@ esp_err_t ui_weather_init(void)
     return ESP_OK;
 }
 
-esp_err_t ui_weather_enter(const struct tm *t, bool ntp_synced, const weather_data_t *w)
+static esp_err_t ensure_lvgl_disp(void)
 {
     ESP_RETURN_ON_FALSE(s_lvgl_inited, ESP_ERR_INVALID_STATE, TAG, "call ui_weather_init() first");
     if (s_disp != NULL) {
@@ -391,8 +403,21 @@ esp_err_t ui_weather_enter(const struct tm *t, bool ntp_synced, const weather_da
 
     s_disp = lvgl_port_add_disp(&disp_cfg);
     ESP_RETURN_ON_FALSE(s_disp != NULL, ESP_ERR_NO_MEM, TAG, "lvgl_port_add_disp failed");
+    return ESP_OK;
+}
+
+esp_err_t ui_weather_enter(const struct tm *t, bool ntp_synced, const weather_data_t *w)
+{
+    ESP_RETURN_ON_ERROR(ensure_lvgl_disp(), TAG, "ensure_lvgl_disp failed");
+
+    s_last_min = -1;
+    s_last_mday = -1;
+    s_last_ntp = -1;
+    s_map_lbl_time = NULL;
+    s_map_lbl_weather = NULL;
 
     lvgl_port_lock(0);
+    lv_obj_clean(lv_screen_active());
     build_screen();
     lvgl_port_unlock();
 
@@ -405,10 +430,6 @@ esp_err_t ui_weather_enter(const struct tm *t, bool ntp_synced, const weather_da
     return ESP_OK;
 }
 
-static int s_last_min = -1;
-static int s_last_mday = -1;
-static int s_last_ntp = -1;
-
 void ui_weather_exit(void)
 {
     if (s_disp) {
@@ -418,6 +439,8 @@ void ui_weather_exit(void)
     s_last_min = -1;
     s_last_mday = -1;
     s_last_ntp = -1;
+    s_map_lbl_time = NULL;
+    s_map_lbl_weather = NULL;
     lcd_tft_restore_io_cb();
 }
 
@@ -517,5 +540,190 @@ void ui_weather_update_weather(const weather_data_t *w)
             lv_obj_clear_flag(s_today_temp_dot, LV_OBJ_FLAG_HIDDEN);
         }
     }
+    lvgl_port_unlock();
+}
+
+/* ------------------------------------------------------------------------- */
+/* Page 2: World Map (LVGL Dark Theme + Montserrat)                          */
+/* ------------------------------------------------------------------------- */
+
+static void init_lv_map_dsc(void)
+{
+    if (s_lv_map_ready) {
+        return;
+    }
+    const size_t row_bytes = (WORLD_MAP_WIDTH + 7) / 8;
+    const size_t img_bytes = row_bytes * WORLD_MAP_HEIGHT;
+
+    // LVGL 9 I1 palette: 2 x BGRA32 entries prepended to 1-bit pixel data
+    // Index 0 = Ocean (#0E1A30 -> B=0x30, G=0x1A, R=0x0E, A=0xFF)
+    s_lv_map_buf[0] = 0x30; s_lv_map_buf[1] = 0x1A; s_lv_map_buf[2] = 0x0E; s_lv_map_buf[3] = 0xFF;
+    // Index 1 = Land (#2E8B57 -> B=0x57, G=0x8B, R=0x2E, A=0xFF)
+    s_lv_map_buf[4] = 0x57; s_lv_map_buf[5] = 0x8B; s_lv_map_buf[6] = 0x2E; s_lv_map_buf[7] = 0xFF;
+
+    memcpy(s_lv_map_buf + 8, world_map_get_bitmap(), img_bytes);
+
+    memset(&s_lv_map_dsc, 0, sizeof(s_lv_map_dsc));
+    s_lv_map_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_lv_map_dsc.header.cf = LV_COLOR_FORMAT_I1;
+    s_lv_map_dsc.header.w = WORLD_MAP_WIDTH;
+    s_lv_map_dsc.header.h = WORLD_MAP_HEIGHT;
+    s_lv_map_dsc.header.stride = (uint32_t)row_bytes;
+    s_lv_map_dsc.data_size = (uint32_t)(8 + img_bytes);
+    s_lv_map_dsc.data = s_lv_map_buf;
+    s_lv_map_ready = true;
+}
+
+esp_err_t ui_map_enter(const struct tm *t, const weather_data_t *w)
+{
+    ESP_RETURN_ON_ERROR(ensure_lvgl_disp(), TAG, "ensure_lvgl_disp failed");
+    init_lv_map_dsc();
+
+#if CONFIG_WEATHER_ENABLED
+    const float lat = strtof(CONFIG_WEATHER_LATITUDE, NULL);
+    const float lon = strtof(CONFIG_WEATHER_LONGITUDE, NULL);
+    const char *loc_name = CONFIG_WEATHER_LOCATION_NAME;
+#else
+    const float lat = -7.76607f;
+    const float lon = 110.33558f;
+    const char *loc_name = "Yogyakarta";
+#endif
+
+    lvgl_port_lock(0);
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_clean(scr);
+    lv_obj_remove_style_all(scr);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(scr, COL_BG, 0);
+    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* --- Top Header --- */
+    lv_obj_t *lbl_title = lv_label_create(scr);
+    lv_obj_set_pos(lbl_title, 14, 14);
+    lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(lbl_title, COL_TEXT_SEC, 0);
+    lv_label_set_text(lbl_title, "Device Location");
+
+    lv_obj_t *time_pill = create_pill(scr, 92, 24);
+    lv_obj_set_pos(time_pill, 216, 10);
+    s_map_lbl_time = lv_label_create(time_pill);
+    lv_obj_set_style_text_font(s_map_lbl_time, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(s_map_lbl_time, COL_TEXT_PRI, 0);
+    lv_label_set_text(s_map_lbl_time, "--:--:--");
+    lv_obj_center(s_map_lbl_time);
+
+    /* --- Map Card (y = 44..210, 304x166) --- */
+    lv_obj_t *card_map = create_card(scr, 8, 44, 304, 166);
+    lv_obj_t *img = lv_image_create(card_map);
+    lv_image_set_src(img, &s_lv_map_dsc);
+    lv_obj_set_pos(img, 1, 7);
+
+    // Subtle equator & prime meridian lines
+    lv_obj_t *eq = create_plain_box(card_map, WORLD_MAP_WIDTH, 1);
+    lv_obj_set_pos(eq, 1, 7 + WORLD_MAP_HEIGHT / 2);
+    lv_obj_set_style_bg_opa(eq, LV_OPA_40, 0);
+    lv_obj_set_style_bg_color(eq, COL_BORDER, 0);
+
+    lv_obj_t *pm = create_plain_box(card_map, 1, WORLD_MAP_HEIGHT);
+    lv_obj_set_pos(pm, 1 + WORLD_MAP_WIDTH / 2, 7);
+    lv_obj_set_style_bg_opa(pm, LV_OPA_40, 0);
+    lv_obj_set_style_bg_color(pm, COL_BORDER, 0);
+
+    // Device location pin marker
+    int px = 1 + (int)(((lon + 180.0f) / 360.0f) * (float)WORLD_MAP_WIDTH);
+    int py = 7 + (int)(((90.0f - lat) / 180.0f) * (float)WORLD_MAP_HEIGHT);
+
+    lv_obj_t *ring = create_plain_box(card_map, 15, 15);
+    lv_obj_set_pos(ring, px - 7, py - 7);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_30, 0);
+    lv_obj_set_style_bg_color(ring, lv_color_hex(0xFF453A), 0);
+    lv_obj_set_style_border_width(ring, 1, 0);
+    lv_obj_set_style_border_color(ring, COL_SUN, 0);
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+
+    lv_obj_t *pin = create_plain_box(card_map, 7, 7);
+    lv_obj_set_pos(pin, px - 3, py - 3);
+    lv_obj_set_style_bg_opa(pin, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(pin, lv_color_hex(0xFF453A), 0);
+    lv_obj_set_style_border_width(pin, 1, 0);
+    lv_obj_set_style_border_color(pin, COL_TEXT_PRI, 0);
+    lv_obj_set_style_radius(pin, LV_RADIUS_CIRCLE, 0);
+
+    /* --- Info Card (y = 222..414, 300x192) --- */
+    lv_obj_t *card_info = create_card(scr, 10, 222, 300, 192);
+
+    lv_obj_t *lbl_loc = lv_label_create(card_info);
+    lv_obj_set_style_text_font(lbl_loc, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(lbl_loc, COL_TEXT_PRI, 0);
+    lv_label_set_text(lbl_loc, loc_name);
+    lv_obj_align(lbl_loc, LV_ALIGN_TOP_MID, 0, 18);
+
+    char buf[40];
+    lv_obj_t *pill_lat = create_pill(card_info, 130, 30);
+    lv_obj_set_pos(pill_lat, 14, 58);
+    lv_obj_t *lbl_lat = lv_label_create(pill_lat);
+    lv_obj_set_style_text_font(lbl_lat, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(lbl_lat, COL_TEXT_SEC, 0);
+    snprintf(buf, sizeof(buf), "Lat %.4f", lat);
+    lv_label_set_text(lbl_lat, buf);
+    lv_obj_center(lbl_lat);
+
+    lv_obj_t *pill_lon = create_pill(card_info, 130, 30);
+    lv_obj_set_pos(pill_lon, 156, 58);
+    lv_obj_t *lbl_lon = lv_label_create(pill_lon);
+    lv_obj_set_style_text_font(lbl_lon, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(lbl_lon, COL_TEXT_SEC, 0);
+    snprintf(buf, sizeof(buf), "Lon %.4f", lon);
+    lv_label_set_text(lbl_lon, buf);
+    lv_obj_center(lbl_lon);
+
+    lv_obj_t *pill_w = create_pill(card_info, 272, 36);
+    lv_obj_set_pos(pill_w, 14, 106);
+    s_map_lbl_weather = lv_label_create(pill_w);
+    lv_obj_set_style_text_font(s_map_lbl_weather, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(s_map_lbl_weather, COL_BAR_WARM, 0);
+    lv_label_set_text(s_map_lbl_weather, "Waiting for weather...");
+    lv_obj_center(s_map_lbl_weather);
+
+    /* --- Footer Hint --- */
+    lv_obj_t *lbl_hint = lv_label_create(scr);
+    lv_obj_set_style_text_font(lbl_hint, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(lbl_hint, COL_TEXT_DIM, 0);
+    lv_label_set_text(lbl_hint, "Press Btn • Flappy Bird");
+    lv_obj_align(lbl_hint, LV_ALIGN_BOTTOM_MID, 0, -18);
+
+    lvgl_port_unlock();
+
+    if (t) {
+        ui_map_update_time(t);
+    }
+    if (w && w->valid) {
+        ui_map_update_weather(w);
+    }
+    return ESP_OK;
+}
+
+void ui_map_update_time(const struct tm *t)
+{
+    if (!s_disp || !s_map_lbl_time || !t) {
+        return;
+    }
+    char buf[12];
+    snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
+    lvgl_port_lock(0);
+    lv_label_set_text(s_map_lbl_time, buf);
+    lvgl_port_unlock();
+}
+
+void ui_map_update_weather(const weather_data_t *w)
+{
+    if (!s_disp || !s_map_lbl_weather || !w || !w->valid) {
+        return;
+    }
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%.1f° • %s • %d%%",
+             w->current.temperature_c, weather_code_to_str(w->current.wmo_code), w->current.humidity_pct);
+    lvgl_port_lock(0);
+    lv_label_set_text(s_map_lbl_weather, buf);
     lvgl_port_unlock();
 }

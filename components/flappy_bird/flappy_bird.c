@@ -21,14 +21,16 @@
 #define FLAP_VEL      -7.2f
 #define MAX_FALL_VEL  9.0f
 
-#define COL_HUD       LCD_TFT_RGB565(12, 24, 56)
-#define COL_SKY       LCD_TFT_RGB565(64, 180, 255)
-#define COL_GRASS     LCD_TFT_RGB565(46, 184, 46)
-#define COL_GROUND    LCD_TFT_RGB565(160, 110, 50)
-#define COL_PIPE      LCD_TFT_RGB565(34, 168, 56)
-#define COL_PIPE_DARK LCD_TFT_RGB565(20, 120, 36)
-#define COL_BIRD      LCD_TFT_COLOR_YELLOW
-#define COL_BEAK      LCD_TFT_COLOR_ORANGE
+#define COL_HUD       LCD_TFT_RGB565(13, 15, 18)    // #0D0F12 (matches Page 1/2 bg)
+#define COL_CARD      LCD_TFT_RGB565(23, 26, 31)    // #171A1F (matches Page 1/2 cards)
+#define COL_BORDER    LCD_TFT_RGB565(44, 49, 58)    // #2C313A (matches Page 1/2 borders)
+#define COL_SKY       LCD_TFT_RGB565(17, 24, 39)    // #111827 sleek dark night sky
+#define COL_GRASS     LCD_TFT_RGB565(44, 49, 58)    // #2C313A subtle ground divider
+#define COL_GROUND    LCD_TFT_RGB565(23, 26, 31)    // #171A1F dark ground bar
+#define COL_PIPE      LCD_TFT_RGB565(46, 160, 67)   // #2EA043 emerald green
+#define COL_PIPE_DARK LCD_TFT_RGB565(35, 134, 54)   // #238636 darker emerald
+#define COL_BIRD      LCD_TFT_RGB565(255, 213, 79)  // #FFD54F warm gold
+#define COL_BEAK      LCD_TFT_RGB565(255, 152, 0)   // #FF9800 orange accent
 
 typedef enum {
     GAME_READY = 0,
@@ -79,7 +81,8 @@ static void draw_hud_scores(void)
 
 static void draw_hud(void)
 {
-    lcd_tft_fill_rect(0, 0, lcd_tft_width(), HUD_H, COL_HUD);
+    lcd_tft_fill_rect(0, 0, lcd_tft_width(), HUD_H - 1, COL_HUD);
+    lcd_tft_fill_rect(0, HUD_H - 1, lcd_tft_width(), 1, COL_BORDER);
     draw_hud_scores();
 }
 
@@ -241,13 +244,14 @@ static void show_game_over(void)
 {
     const int sw = lcd_tft_width();
     const int cy = play_top() + (play_bottom() - play_top()) / 2 - 44;
-    lcd_tft_fill_rect(28, cy, sw - 56, 92, COL_HUD);
-    draw_center_banner(cy + 12, "GAME OVER", 3, LCD_TFT_COLOR_RED, COL_HUD);
+    lcd_tft_fill_rect(26, cy - 2, sw - 52, 96, COL_BORDER);
+    lcd_tft_fill_rect(28, cy, sw - 56, 92, COL_CARD);
+    draw_center_banner(cy + 12, "GAME OVER", 3, LCD_TFT_COLOR_RED, COL_CARD);
 
     char buf[32];
     snprintf(buf, sizeof(buf), "Score:%d  Best:%d", s_score, s_best);
-    draw_center_banner(cy + 44, buf, 2, LCD_TFT_COLOR_YELLOW, COL_HUD);
-    draw_center_banner(cy + 68, "Press to Retry", 2, LCD_TFT_COLOR_WHITE, COL_HUD);
+    draw_center_banner(cy + 44, buf, 2, COL_BIRD, COL_CARD);
+    draw_center_banner(cy + 68, "Press to Retry", 2, LCD_TFT_COLOR_WHITE, COL_CARD);
 }
 
 void flappy_bird_update(bool flap_edge)

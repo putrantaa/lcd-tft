@@ -27,6 +27,15 @@ void ui_weather_update_time(const struct tm *t, bool ntp_synced);
 /** @brief Update Today's Weather card and 7-Day Forecast card on Page 1. */
 void ui_weather_update_weather(const weather_data_t *w);
 
+/** @brief Render Page 2 (World Map) using the same LVGL dark theme & Montserrat fonts. */
+esp_err_t ui_map_enter(const struct tm *t, const weather_data_t *w);
+
+/** @brief Update live clock pill on Page 2. */
+void ui_map_update_time(const struct tm *t);
+
+/** @brief Update weather summary pill on Page 2. */
+void ui_map_update_weather(const weather_data_t *w);
+
 #ifdef __cplusplus
 }
 #endif
