@@ -1,17 +1,22 @@
 # ESP32 SPI TFT
 
-An ESP-IDF (v6.1) FreeRTOS application for **ESP32** driving a **3.5" ILI9488 (320x480)** SPI TFT LCD (also supports **ILI9341** and **ST7789** via `Kconfig.projbuild`).
+An ESP-IDF (v6.1) FreeRTOS application for **ESP32** driving a **3.5" ILI9488 (320x480)** SPI TFT LCD (also supports **ILI9341** and **ST7789** via `Kconfig.projbuild`), featuring a unified dark-mode UI powered by **LVGL 9 (`espressif/esp_lvgl_port^2.9.2`)** and a fast direct-SPI mini-game.
 
 ## Features
 
-- **Page 1 - Digital Clock & Weather Dashboard**
-  - Real-time clock (day, date, `HH:MM:SS`) with optional Wi-Fi + **SNTP** time sync (falls back to firmware build time when offline).
-  - Live **Today's Weather** (temperature, condition, humidity, wind speed) and **7-Day Forecast** (condition code, max/min °C, rain probability `%`) fetched over HTTPS from **[Open-Meteo](https://open-meteo.com/)** (no API key required).
-  - Automatically adapts to **Portrait (`320x480`)** and **Landscape (`480x320`)**.
-- **Page 2 - Offline World Map**
-  - Embedded `300x150` equirectangular world map with a crosshair/pin marking the configured device coordinates (default: **Yogyakarta**, `-7.7661, 110.3356`), live clock, and current weather summary.
-- **Page 3 - Flappy Bird Mini-Game**
-  - Smooth dirty-rectangle SPI rendering with gravity/flap physics, scrolling pipes, collision detection, and live `SCORE` / `BEST` tracking.
+- **Page 1 - Digital Clock & Weather Dashboard (LVGL 9)**
+  - Dark-mode card UI (`#0D0F12` background, `#171A1F` rounded cards, `#242830` pill badges, anti-aliased **Montserrat** fonts).
+  - Top bar with full date and live status pill (green dot `WIB • NTP` when synced via Wi-Fi SNTP, gray `WIB • LOC` on build time).
+  - Large `HH:MM` (Montserrat 48) + muted `:SS` (Montserrat 32) clock where only seconds redraw every 1s.
+  - **Today's Weather** card with dynamic layered weather icons (sun, cloud, rain, storm, fog), temperature, condition, humidity pill, and wind pill fetched over HTTPS from **[Open-Meteo](https://open-meteo.com/)** (no API key required).
+  - **7-Day Forecast** card with proportional **blue-to-amber gradient temperature bars**, a **white current-temperature dot** on today's row, and blue rain probability (`%`).
+- **Page 2 - Offline World Map (LVGL 9)**
+  - Same dark-mode theme & Montserrat fonts with instant Page 1 ↔ Page 2 switching.
+  - Embedded `300x150` equirectangular world map (`LV_COLOR_FORMAT_I1`) with a red/gold pin marking the configured device coordinates (default: **Yogyakarta**, `-7.7661, 110.3356`).
+  - Live `HH:MM:SS` pill, `Lat` / `Lon` pills, and current weather summary pill.
+- **Page 3 - Flappy Bird Mini-Game (Direct SPI)**
+  - Matching dark-mode palette (`#0D0F12` HUD, `#111827` night sky, `#171A1F` Game Over card, `#2EA043` emerald pipes, `#FFD54F` gold bird).
+  - Zero-blink atomic sprite blitting (`lcd_tft_draw_rgb565_rect`), incremental pipe scrolling, in-place HUD score updates, and steady `vTaskDelayUntil` (~35 FPS) pacing.
 
 ---
 
@@ -59,29 +64,33 @@ An ESP-IDF (v6.1) FreeRTOS application for **ESP32** driving a **3.5" ILI9488 (3
 ```text
 ├── CMakeLists.txt
 ├── partitions.csv                  # Custom 1.75 MB factory app partition
-├── sdkconfig.defaults              # Default ILI9488, button, TLS bundle & partition settings
+├── sdkconfig.defaults              # Default ILI9488, button, TLS bundle, LVGL fonts & partition settings
 ├── components/
-│   ├── lcd_tft/                    # SPI TFT driver (ILI9488 18-bit RGB666 / ILI9341 / ST7789), 5x7 font, optional XPT2046
+│   ├── lcd_tft/                    # SPI TFT driver (ILI9488 18-bit RGB666 / ILI9341 / ST7789), 5x7 font, sprite blit, optional XPT2046
+│   ├── ui_weather/                 # LVGL 9 dark-mode UI for Page 1 (Clock & Weather) and Page 2 (World Map)
 │   ├── weather_service/            # Open-Meteo HTTPS client + cJSON parser + FreeRTOS refresh task
-│   ├── world_map/                  # Offline 300x150 equirectangular world map & coordinate marker
-│   └── flappy_bird/                # Flappy Bird game engine with dirty-rectangle SPI rendering
+│   ├── world_map/                  # Offline 300x150 equirectangular world map generator & coordinate marker
+│   └── flappy_bird/                # Dark-theme Flappy Bird game engine with atomic sprite rendering
 └── main/
     ├── CMakeLists.txt
+    ├── idf_component.yml           # Managed dependency: espressif/esp_lvgl_port^2.9.2
     ├── Kconfig.projbuild           # Timezone, Wi-Fi, SNTP, and button configuration
-    └── main.c                      # FreeRTOS tasks, Wi-Fi/SNTP setup, and 3-page UI loop
+    └── main.c                      # FreeRTOS tasks, Wi-Fi/SNTP setup, and 3-page navigation loop
 ```
 
 ---
 
 ## Configuration & Build (ESP-IDF v6.1)
 
-1. **Configure project settings** (Wi-Fi SSID/password, timezone, location coordinates, LCD/button GPIOs):
+1. **Configure project settings** (Wi-Fi SSID/password, timezone, location coordinates, LCD/button GPIOs, LVGL fonts):
    ```powershell
+   idf.py reconfigure
    idf.py menuconfig
    ```
    - **Clock Application Configuration**: Set Wi-Fi SSID/Password, `CLOCK_USE_SNTP`, `CLOCK_TIMEZONE` (default `WIB-7`), and `CLOCK_BTN_PAGE_GPIO` (default `13`).
-   - **Weather Service Configuration**: Set location name, latitude, longitude, and refresh interval (default 30 min).
-   - **LCD TFT Configuration**: Select controller (`ILI9488` / `ILI9341` / `ST7789`), SPI host (`SPI3_HOST`), pixel clock (24–40 MHz), pins, and resolution/orientation.
+   - **Weather Service Configuration**: Set location name (`Yogyakarta`), latitude, longitude, and refresh interval (default 30 min).
+   - **LCD TFT Configuration**: Select controller (`ILI9488` / `ILI9341` / `ST7789`), SPI host (`SPI3_HOST`), pixel clock (`24`–`40` MHz), pins, and resolution/orientation.
+   - **Component config → LVGL configuration → Font usage**: Enable **Montserrat 14, 16, 20, 32, and 48**.
    - **Partition Table**: Select **Custom partition table CSV** (`partitions.csv`).
 
 2. **Build, flash, and monitor**:
